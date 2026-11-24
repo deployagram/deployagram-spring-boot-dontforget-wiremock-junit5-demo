@@ -1,5 +1,9 @@
 package com.deployagram.demo.deployagramspringbootdemo;
 
+import com.deployagram.docs.living.logger.jdk.rest.client.DiagramLoggerClient;
+import com.deployagram.living.environment.DeployagramEnvironment;
+import com.deployagram.wiremock.DeployagramWireMockRecorder;
+import com.github.deployagram.annotations.junit5.Deployagram;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import org.junit.jupiter.api.AfterAll;
@@ -22,6 +26,7 @@ import static org.awaitility.Awaitility.await;
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
 @ContextConfiguration(initializers = DeployagramSpringBootDemoApplicationTests.Initializer.class)
+@Deployagram(startEnvironment = true, startProxy = false)
 class DeployagramSpringBootDemoApplicationTests {
 
     private static final String SUGGESTIONS_TOPIC = "ORG_ctm_01m1j08sx96792d2tysabvyadp__COLON__SuppliedSuggestionsTopic";
@@ -33,9 +38,20 @@ class DeployagramSpringBootDemoApplicationTests {
         @Override
         public void initialize(ConfigurableApplicationContext context) {
             emailer.start();
+            // The recorder writes each call the application makes to the Emailer double, to the Collector.
+            emailer.addMockServiceRequestListener(new DeployagramWireMockRecorder(
+                    new DiagramLoggerClient("localhost", collectorPort()), "DontForget", "ORG_ctm_01m2zttafctbr81r36aem7z8qw:Emailer"));
             TestPropertyValues.of(
-                    "external.api.base-url=http://localhost:" + EMAILER_PORT_NUMBER
+                    "external.api.base-url=http://localhost:" + EMAILER_PORT_NUMBER,
+                    // The Kafka consumer interceptor reports each record to the Collector. The environment may start the
+                    // Collector on a port other than the one in application.properties, so point the interceptor at it.
+                    "spring.kafka.consumer.properties.logger.port=" + collectorPort()
             ).applyTo(context.getEnvironment());
+        }
+
+        private static int collectorPort() {
+            return DeployagramEnvironment.getMappedPortForLoggerIfRunning()
+                    .orElseThrow(() -> new IllegalStateException("The Deployagram Collector is not running"));
         }
     }
 
